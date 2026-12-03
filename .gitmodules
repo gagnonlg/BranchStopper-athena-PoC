@@ -1,0 +1,3 @@
+[submodule "athena"]
+	path = athena
+	url = ssh://git@gitlab.cern.ch:7999/atlas/athena.git
