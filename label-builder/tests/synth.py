@@ -58,8 +58,10 @@ def make_dump(seeds: list[dict], meta: dict | None = None, run=1, event=7, n_out
                               brem_rerun=0, n_first_tracks=len(tips), n_states=len(states),
                               init_loc0=0.0, init_loc1=0.0, init_phi=0.1, init_theta=1.0, init_qop=0.001,
                               init_pt=1.0, init_eta=0.5))
-        for mi in range(3):
-            meas_rows.append(dict(**key, measurement_index=100 * iseed + mi))
+        seed_rows[-1].update(sd.get("init", {}))
+        if sd.get("sampled", 1):
+            for mi in sd.get("seed_meas", [100 * iseed + k for k in range(3)]):
+                meas_rows.append(dict(**key, measurement_index=mi))
         for order, (si, pi, stop) in enumerate(states):
             row = {c: 0 for c in STATE_COLUMNS}
             row.update(key)

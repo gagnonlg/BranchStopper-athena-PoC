@@ -114,3 +114,13 @@ Run athena with `mlBranchStopperModelFile=model1c.json` (shadow mode, the defaul
 builder on that dump. The script re-runs the GRU in numpy over every root→state history, using the h5 features and parents,
 and compares the result with the `ml_p_safe` that athena wrote, joined by key. It checks that exactly the eligible rows were
 scored, the maximum |dp| (tolerance `--tol`, default 1e-5) and the decision agreement at the threshold. Exit code 1 on any mismatch.
+
+## Seed-filter baseline (`train_seedfilter.py`)
+
+```bash
+python train_seedfilter.py --data seeds_*.h5 -o runs/sf --features base   # or all / comma list
+```
+
+A plain-torch MLP (2×64), split by a hash of (run, event), with the same TRAIN clip+standardize as model1c. `metrics.json` has the test AUC
+(overall and per seed type), single-feature AUCs, and a working-point table (drop fraction, CKF states saved, selected
+tracks lost, PPP/SSS) plus a "drop all SSS" reference. Tests: `tests/test_seedfilter.py`.

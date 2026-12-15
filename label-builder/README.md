@@ -60,3 +60,16 @@ Labels (definitions in `branchlabels/labels.py` and in `PROJECT_KNOWLEDGE.md`):
 The output filesystem doesn't support the file locking HDF5 uses (common on FUSE/EOS/some AFS mounts).
 Check a directory with `python lock_check.py DIR [DIR ...]`. If it fails, write the output elsewhere or set
 `HDF5_USE_FILE_LOCKING=FALSE` (safe here: only one writer per output file).
+
+## Seed table (seed-filter model)
+
+```bash
+python build_seed_table.py branch_dump.root -o seeds.h5          # + --ambi for OUTSIDE_TF
+python build_seed_table.py dump.root --no-context -o seeds.h5    # if branchDumpSeedFraction < 1
+```
+
+One row per `seeds` row (all statuses). The definitions are in the `branchlabels/seeds.py` docstring, which is also stored in the h5 `label_doc` attr.
+- Train on `labels/trainable == 1` (sampled and status OK). The target is `labels/y_safe`: 1 = the seed gives no final track. `labels/n_states` is the CKF cost.
+- `base` features = exactly `BranchStopperML::SeedContext`, which athena already computes. `ctx_*` = measurement sharing with other
+  seeds of the event: computable before the seed loop, but **not in C++ yet**. Never use `states`-tree quantities (they only exist after the CKF).
+- The same consistency checks as `build_labels.py` run on every block. Tests: `tests/test_seeds.py`.
