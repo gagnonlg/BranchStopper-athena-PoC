@@ -119,8 +119,9 @@ scored, the maximum |dp| (tolerance `--tol`, default 1e-5) and the decision agre
 
 ```bash
 python train_seedfilter.py --data seeds_*.h5 -o runs/sf --features base   # or all / comma list
+python train_seedfilter.py --train a.h5 b.h5 --val v.h5 --test t.h5 -o runs/sf   # split by file (paired with model1c)
 ```
 
-A plain-torch MLP (2×64), split by a hash of (run, event), with the same TRAIN clip+standardize as model1c. `metrics.json` has the test AUC
+A plain-torch MLP (2×64), split by a hash of (run, event) or by file (refuses events shared between splits), with the same TRAIN clip+standardize as model1c. `metrics.json` has the test AUC
 (overall and per seed type), single-feature AUCs, and a working-point table (drop fraction, CKF states saved, selected
 tracks lost, PPP/SSS) plus a "drop all SSS" reference. Tests: `tests/test_seedfilter.py`.

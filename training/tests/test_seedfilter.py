@@ -58,3 +58,44 @@ def test_end_to_end(tmp_path):
     m = json.load(open(out / "metrics.json"))
     assert m["test_auc"] > 0.9 and m["events"] == {"train": 22, "val": 4, "test": 4}
     assert list(m["single_feature_test_auc"])[0] == "n_seed_meas"
+
+
+def _table(path, events, rng):
+    n = 100 * len(events)
+    X = rng.normal(size=(n, len(sf.BASE))).astype(np.float32)
+    with h5py.File(path, "w") as h:
+        h["features"] = X
+        h["feature_names"] = np.array(sf.BASE, dtype="S")
+        h["labels/trainable"] = np.ones(n, np.int8)
+        h["labels/y_safe"] = (X[:, 1] > 0).astype(np.int8)
+        h["labels/n_states"] = np.full(n, 5, np.int32)
+        h["keys/seed_type"] = np.zeros(n, np.int32)
+        h["keys/run"] = np.ones(n, np.uint64)
+        h["keys/event"] = np.repeat(np.array(events, np.uint64), 100)
+
+
+def test_explicit_split(tmp_path):
+    rng = np.random.default_rng(2)
+    for name, evs in (("a", [0, 1, 2]), ("b", [3, 4]), ("v", [5]), ("t", [6, 7])):
+        _table(tmp_path / f"{name}.h5", evs, rng)
+    out = tmp_path / "run"
+    sf.main(["--train", str(tmp_path / "a.h5"), str(tmp_path / "b.h5"), "--val", str(tmp_path / "v.h5"),
+             "--test", str(tmp_path / "t.h5"), "-o", str(out), "--max-epochs", "3", "--threads", "1"])
+    m = json.load(open(out / "metrics.json"))
+    assert m["events"] == {"train": 5, "val": 1, "test": 2} and m["seeds"]["test"] == 200
+
+
+def test_explicit_split_rejects_shared_events(tmp_path):
+    rng = np.random.default_rng(3)
+    for name, evs in (("a", [0, 1]), ("v", [2]), ("t", [1, 3])):
+        _table(tmp_path / f"{name}.h5", evs, rng)
+    with pytest.raises(ValueError, match="more than one"):
+        sf.main(["--train", str(tmp_path / "a.h5"), "--val", str(tmp_path / "v.h5"),
+                 "--test", str(tmp_path / "t.h5"), "-o", str(tmp_path / "r")])
+
+
+def test_args_exclusive(tmp_path):
+    with pytest.raises(SystemExit):
+        sf.main(["--data", "x.h5", "--train", "y.h5", "-o", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        sf.main(["--train", "y.h5", "--val", "v.h5", "-o", str(tmp_path)])

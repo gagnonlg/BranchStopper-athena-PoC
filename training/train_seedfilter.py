@@ -3,10 +3,12 @@
 
   python train_seedfilter.py --data seeds_*.h5 -o runs/sf_base --features base
   python train_seedfilter.py --data seeds_*.h5 -o runs/sf_ctx  --features all
+  python train_seedfilter.py --train a.h5 b.h5 --val v.h5 --test t.h5 -o runs/sf   # explicit split
 
 Predicts p_safe = P(seed does NOT end in a final track); a seed is skipped if p_safe > thr.
-Events are split into train/val/test by a hash of (run, event), so the split is stable across
-files and runs. Writes metrics.json (AUC, single-feature AUCs, working-point table) and model.pt.
+With --data, events are split into train/val/test by a hash of (run, event), so the split is
+stable across files and runs. With --train/--val/--test, the split is by file (same files as model1c
+gives paired comparisons); the files must not share events. Writes metrics.json (AUC, single-feature AUCs, working-point table) and model.pt.
 
 Working-point table, on TEST trainable seeds:
   drop_frac     fraction of seeds skipped
@@ -36,8 +38,8 @@ LABELS = ["y_safe", "n_states", "trainable"]
 
 
 def load(paths: list[str], features: str):
-    Xs, ys, ss, ts, evs, names = [], [], [], [], [], None
-    for p in paths:
+    Xs, ys, ss, ts, evs, fi, names = [], [], [], [], [], [], None
+    for k, p in enumerate(paths):
         with h5py.File(p) as h:
             n = [x.decode() for x in h["feature_names"][:]]
             if names is None:
@@ -50,6 +52,7 @@ def load(paths: list[str], features: str):
             ss.append(h["labels/n_states"][:][tr])
             ts.append(h["keys/seed_type"][:][tr])
             evs.append(np.stack([h["keys/run"][:][tr], h["keys/event"][:][tr]], 1).astype(np.uint64))
+            fi.append(np.full(int(tr.sum()), k))
     if features == "base":
         cols = BASE
     elif features == "all":
@@ -61,7 +64,8 @@ def load(paths: list[str], features: str):
         raise ValueError(f"features not in the table: {missing}")
     idx = [names.index(c) for c in cols]
     X = np.concatenate(Xs)[:, idx].astype(np.float32)
-    return X, np.concatenate(ys).astype(np.float32), np.concatenate(ss), np.concatenate(ts), np.concatenate(evs), cols
+    return (X, np.concatenate(ys).astype(np.float32), np.concatenate(ss), np.concatenate(ts), np.concatenate(evs),
+            np.concatenate(fi), cols)
 
 
 def split_events(ev: np.ndarray, val_frac: float, test_frac: float, seed: int):
@@ -124,7 +128,10 @@ class MLP(nn.Module):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", nargs="+", required=True, help="seed-table h5 files")
+    ap.add_argument("--data", nargs="+", help="seed-table h5 files, split by event hash")
+    ap.add_argument("--train", nargs="+", help="explicit split: TRAIN seed-table files (with --val, --test)")
+    ap.add_argument("--val", nargs="+")
+    ap.add_argument("--test", nargs="+")
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--features", default="base", help="base | all | comma-separated list")
     ap.add_argument("--val-frac", type=float, default=0.15)
@@ -138,12 +145,28 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--threads", type=int, default=4)
     args = ap.parse_args(argv)
+    explicit = [args.train, args.val, args.test]
+    if bool(args.data) == any(x is not None for x in explicit) or (not args.data and None in explicit):
+        ap.error("give either --data, or all of --train/--val/--test")
     torch.manual_seed(args.seed)
     torch.set_num_threads(args.threads)
     os.makedirs(args.output, exist_ok=True)
 
-    X, y, states, stype, ev, cols = load(args.data, args.features)
-    part = split_events(ev, args.val_frac, args.test_frac, args.seed)
+    if args.data:
+        X, y, states, stype, ev, _, cols = load(args.data, args.features)
+        part = split_events(ev, args.val_frac, args.test_frac, args.seed)
+    else:
+        files = args.train + args.val + args.test
+        if len(set(map(os.path.realpath, files))) != len(files):
+            raise ValueError("a file is listed twice in --train/--val/--test")
+        X, y, states, stype, ev, fi, cols = load(files, args.features)
+        bounds = np.cumsum([len(args.train), len(args.val)])
+        part = np.where(fi < bounds[0], 0, np.where(fi < bounds[1], 1, 2))
+        ev_part = np.unique(np.column_stack([ev, part.astype(np.uint64)]), axis=0)   # distinct (run, event, part)
+        evs, counts = np.unique(ev_part[:, :2], axis=0, return_counts=True)
+        if (counts > 1).any():
+            raise ValueError(f"{(counts > 1).sum()} events appear in more than one of train/val/test, "
+                             f"e.g. (run, event) = {tuple(evs[counts > 1][0])}")
     tr, va, te = part == 0, part == 1, part == 2
 
     # TRAIN-only preprocessing: clip to TRAIN range, standardize; binary columns pass through
